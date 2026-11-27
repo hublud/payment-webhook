@@ -51,6 +51,14 @@ interface DashboardClientProps {
 }
 
 type ActiveTab = "transactions" | "logs" | "integration";
+type QuickRangePreset = "all" | "today" | "this_month" | "last_30" | "last_7" | "custom";
+
+function getLocalDateStr(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 function getMonthBounds(monthValue: string): { from: string; to: string } {
   const [yearStr, monthStr] = monthValue.split("-");
@@ -83,6 +91,7 @@ export function DashboardClient({
   const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
+  const [activePreset, setActivePreset] = useState<QuickRangePreset>("all");
   const [sortBy, setSortBy] = useState<PaymentSortOption>("date_desc");
   const [includeTest, setIncludeTest] = useState<boolean>(true);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
@@ -150,36 +159,47 @@ export function DashboardClient({
     return () => clearInterval(interval);
   }, [autoRefresh, fetchDashboardData]);
 
-  function handleMonthChange(monthVal: string) {
+  function handleMonthChange(monthVal: string, fromPreset = false) {
     setSelectedMonth(monthVal);
     if (!monthVal) {
       setFromDate("");
       setToDate("");
+      setActivePreset("all");
       return;
     }
     const { from, to } = getMonthBounds(monthVal);
     setFromDate(from);
     setToDate(to);
+    if (!fromPreset) {
+      setActivePreset("custom");
+    }
   }
 
-  function applyQuickRange(preset: "all" | "this_month" | "last_30" | "last_7") {
+  function applyQuickRange(preset: Exclude<QuickRangePreset, "custom">) {
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = getLocalDateStr(now);
+    setActivePreset(preset);
     if (preset === "all") {
       setSelectedMonth("");
       setFromDate("");
       setToDate("");
       return;
     }
+    if (preset === "today") {
+      setSelectedMonth("");
+      setFromDate(todayStr);
+      setToDate(todayStr);
+      return;
+    }
     if (preset === "this_month") {
       const m = todayStr.slice(0, 7);
-      handleMonthChange(m);
+      handleMonthChange(m, true);
       return;
     }
     setSelectedMonth("");
     const start = new Date(now);
-    start.setUTCDate(start.getUTCDate() - (preset === "last_30" ? 29 : 6));
-    setFromDate(start.toISOString().slice(0, 10));
+    start.setDate(start.getDate() - (preset === "last_30" ? 29 : 6));
+    setFromDate(getLocalDateStr(start));
     setToDate(todayStr);
   }
 
@@ -231,15 +251,18 @@ export function DashboardClient({
     { id: "reversed", label: "Reversed", count: summary.reversedCount },
   ];
 
-  const activePeriodLabel = selectedMonth
-    ? new Date(`${selectedMonth}-01T00:00:00Z`).toLocaleDateString("en-NG", {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      })
-    : fromDate || toDate
-      ? `${fromDate || "Start"} → ${toDate || "Today"}`
-      : "All Time";
+  const activePeriodLabel =
+    activePreset === "today"
+      ? `Today (${fromDate})`
+      : selectedMonth
+        ? new Date(`${selectedMonth}-01T00:00:00Z`).toLocaleDateString("en-NG", {
+            month: "long",
+            year: "numeric",
+            timeZone: "UTC",
+          })
+        : fromDate || toDate
+          ? `${fromDate || "Start"} → ${toDate || "Today"}`
+          : "All Time";
 
   return (
     <div className="min-h-screen bg-slate-50 pb-10">
@@ -355,38 +378,28 @@ export function DashboardClient({
               </div>
 
               <div className="no-print flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => applyQuickRange("all")}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    !hasDateFilter
-                      ? "bg-slate-900 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  All Time
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyQuickRange("this_month")}
-                  className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200"
-                >
-                  This Month
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyQuickRange("last_30")}
-                  className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200"
-                >
-                  Last 30 Days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyQuickRange("last_7")}
-                  className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200"
-                >
-                  Last 7 Days
-                </button>
+                {(
+                  [
+                    { id: "all", label: "All Time" },
+                    { id: "today", label: "Today" },
+                    { id: "this_month", label: "This Month" },
+                    { id: "last_30", label: "Last 30 Days" },
+                    { id: "last_7", label: "Last 7 Days" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => applyQuickRange(item.id)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      activePreset === item.id
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -412,6 +425,7 @@ export function DashboardClient({
                   value={fromDate}
                   onChange={(e) => {
                     setSelectedMonth("");
+                    setActivePreset("custom");
                     setFromDate(e.target.value);
                   }}
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none sm:w-auto"
@@ -427,6 +441,7 @@ export function DashboardClient({
                   value={toDate}
                   onChange={(e) => {
                     setSelectedMonth("");
+                    setActivePreset("custom");
                     setToDate(e.target.value);
                   }}
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none sm:w-auto"
